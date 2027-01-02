@@ -17,13 +17,27 @@ from safetensors import safe_open
 from sklearn.metrics import precision_recall_fscore_support
 from sklearn.model_selection import train_test_split
 
-from model_service.normalize import clean
+from model_service.normalize import clean, normalize
 from model_service.train import build_pipeline, load_rows
 from model_service.xlmr import BASE_MODEL, MAX_TOKENS, XlmrModel, toxic_logit
 
 
 THRESHOLDS = (0.3, 0.4, 0.5, 0.6, 0.7)
 EMBEDDING_DONOR = "FacebookAI/xlm-roberta-base"
+
+
+def augment_case(text: str, rng: random.Random | None = None) -> str:
+    """Vary casing for Latin text (original / lowercase / sentence-case); leave Khmer unchanged."""
+    cleaned = clean(text)
+    lowered = cleaned.lower()
+    if not cleaned or (lowered == cleaned and cleaned.upper() == cleaned):
+        return cleaned
+    draw = (rng or random).random()
+    if draw < 0.50:
+        return cleaned
+    if draw < 0.75:
+        return lowered
+    return cleaned[0].upper() + lowered[1:]
 
 
 def measure(rows: list[dict], scores: list[float], threshold: float = 0.5) -> dict:
@@ -55,11 +69,11 @@ def measure_thresholds(
 
 
 def dedupe(rows: list[dict]) -> list[dict]:
-    """Keep the first row per unique cleaned text so duplicates cannot leak across splits."""
+    """Keep the first row per unique normalized text so duplicates cannot leak across splits."""
     seen: set[str] = set()
     unique = []
     for row in rows:
-        key = clean(row["text"])
+        key = normalize(row["text"])
         if key and key not in seen:
             seen.add(key)
             unique.append(row)
@@ -211,7 +225,7 @@ def fit(
         for start in range(0, len(order), batch_size):
             batch = order[start : start + batch_size]
             inputs = xlmr.tokenizer(
-                [clean(r["text"]) for r in batch],
+                [augment_case(r["text"]) for r in batch],
                 truncation=True,
                 max_length=MAX_TOKENS,
                 padding=True,
@@ -271,8 +285,8 @@ def finetune(
     rows = dedupe(load_rows(data))
     if test:
         train_rows, test_rows = rows, dedupe(load_rows(test))
-        seen = {clean(r["text"]) for r in train_rows}
-        if any(clean(r["text"]) in seen for r in test_rows):
+        seen = {normalize(r["text"]) for r in train_rows}
+        if any(normalize(r["text"]) in seen for r in test_rows):
             raise ValueError("some test messages are also in the training data")
     else:
         train_rows, test_rows = split_rows(rows)

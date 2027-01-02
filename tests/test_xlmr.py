@@ -496,3 +496,69 @@ def test_xlmr_loads_from_kaggle_snapshot_and_metrics(tmp_path, monkeypatch):
         xlmr_mod.download_kaggle_snapshot("kuyrathdaro/xlmr-kh-en-wish-moderator/transformers/default")
 
 
+def test_score_checks_lowercase_variant_for_capitalized_latin_and_skips_for_khmer():
+    seen_batches = []
+
+    class FakeBatch(dict):
+        def to(self, device):
+            return self
+
+    class FakeTokenizer:
+        def __call__(self, texts, *args, **kwargs):
+            seen_batches.append(list(texts))
+            ids = torch.tensor([[1 if t == t.lower() else 0] for t in texts], dtype=torch.long)
+            return FakeBatch({"input_ids": ids, "attention_mask": torch.ones_like(ids)})
+
+    class FakeModel:
+        device = torch.device("cpu")
+        config = XLMRobertaConfig(num_labels=1)
+
+        def __call__(self, input_ids, attention_mask):
+            # Lowercase token (1) gets logit +2.0 (~0.88), capitalized (0) gets -4.0 (~0.018).
+            logits = torch.where(input_ids == 1, 2.0, -4.0).float()
+            return type("Out", (), {"logits": logits})()
+
+    wrapper = object.__new__(XlmrModel)
+    wrapper.tokenizer = FakeTokenizer()
+    wrapper.model = FakeModel()
+
+    score_cap = wrapper.score("Kab jarn lov")
+    assert seen_batches[-1] == ["Kab jarn lov", "kab jarn lov"]
+    assert score_cap == pytest.approx(torch.sigmoid(torch.tensor(2.0)).item())
+
+    wrapper.score("kab jarn lov")
+    assert seen_batches[-1] == ["kab jarn lov"]
+
+    khmer = "សូមជូនពរគូស្វាមីភរិយាថ្មីមានសុភមង្គល"
+    wrapper.score(khmer)
+    assert seen_batches[-1] == [khmer]
+
+
+def test_augment_case_varies_latin_and_preserves_khmer():
+    import random
+
+    from model_service.finetune import augment_case
+
+    khmer = "សូមជូនពរគូស្វាមីភរិយាថ្មីមានសុភមង្គល"
+    rng = random.Random(0)
+    assert {augment_case(khmer, rng) for _ in range(30)} == {khmer}
+
+    rng = random.Random(0)
+    lower_variants = {augment_case("kab jarn lov", rng) for _ in range(50)}
+    assert lower_variants == {"kab jarn lov", "Kab jarn lov"}
+
+    rng = random.Random(1)
+    mixed_variants = {augment_case("Kab Jarn Lov", rng) for _ in range(50)}
+    assert mixed_variants == {"Kab Jarn Lov", "kab jarn lov", "Kab jarn lov"}
+
+
+def test_dedupe_is_case_insensitive():
+    from model_service.finetune import dedupe
+
+    rows = [
+        {"text": "kab jarn lov", "lang": "km-latn", "label": "1"},
+        {"text": "Kab jarn lov", "lang": "km-latn", "label": "1"},
+        {"text": "KAB\u200b JARN LOV", "lang": "km-latn", "label": "1"},
+        {"text": "choun por", "lang": "km-latn", "label": "0"},
+    ]
+    assert dedupe(rows) == [rows[0], rows[3]]
