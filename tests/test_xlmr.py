@@ -562,3 +562,53 @@ def test_dedupe_is_case_insensitive():
         {"text": "choun por", "lang": "km-latn", "label": "0"},
     ]
     assert dedupe(rows) == [rows[0], rows[3]]
+
+
+def test_split_sentences_handles_punctuation_newlines_khmer_and_decimals():
+    from model_service.xlmr import _score_variants, split_sentences
+
+    mixed = "Congrats! Wishing you 2.5x happiness។\nHope you divorce soon៕\nHi; see you? Dr."
+    assert split_sentences(mixed) == [
+        "Congrats",
+        "Wishing you 2.5x happiness",
+        "Hope you divorce soon",
+        "see you",
+    ]
+    assert split_sentences("សូមជូនពរមានសុភមង្គល។") == ["សូមជូនពរមានសុភមង្គល"]
+    assert _score_variants("សូមជូនពរមានសុភមង្គល។") == ["សូមជូនពរមានសុភមង្គល។"]
+
+
+def test_score_catches_rude_sentence_inside_polite_wish():
+    seen_batches = []
+
+    class FakeTokenizer:
+        def __call__(self, texts, *args, **kwargs):
+            seen_batches.append(list(texts))
+            ids = torch.tensor([[i] for i in range(len(texts))], dtype=torch.long)
+            return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+
+    class FakeModel:
+        device = torch.device("cpu")
+        config = XLMRobertaConfig(num_labels=1)
+
+        def __call__(self, input_ids, attention_mask):
+            batch = seen_batches[-1]
+            # Only the standalone lowercase second sentence ("kab jarn lov") scores rude (+3.0).
+            vals = [[3.0 if batch[int(row[0].item())] == "kab jarn lov" else -4.0] for row in input_ids]
+            return type("Out", (), {"logits": torch.tensor(vals, dtype=torch.float)})()
+
+    wrapper = object.__new__(XlmrModel)
+    wrapper.tokenizer = FakeTokenizer()
+    wrapper.model = FakeModel()
+
+    score = wrapper.score("Congratulations on your wedding!\nKab jarn lov")
+    assert seen_batches[-1] == [
+        "Congratulations on your wedding! Kab jarn lov",
+        "congratulations on your wedding! kab jarn lov",
+        "Congratulations on your wedding",
+        "Kab jarn lov",
+        "congratulations on your wedding",
+        "kab jarn lov",
+    ]
+    assert score == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
+
