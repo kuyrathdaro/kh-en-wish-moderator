@@ -38,14 +38,15 @@ model_service/   AI: text clean-up, training, and the internal scoring service
 notebooks/       fine-tune XLM-R on a free Colab or Kaggle GPU
 data/seed.csv    example sentences: text, lang (en, km, km-latn), label (1 = rude)
 tests/           tests for the API, the admin routes and the model
-docs/            architecture, hosting guide, and demo GIF
+docs/            architecture, hosting, security guide, and demo GIF
 app.py           the API as a free Hugging Face Space
 netlify.toml     the pages as a free Netlify site
 Dockerfile       everything in one container, for local use or another host
 ```
 
-See [docs/architecture.md](docs/architecture.md) for how they fit together and
-[docs/hosting.md](docs/hosting.md) to put it online for free.
+See [docs/architecture.md](docs/architecture.md) for how they fit together,
+[docs/hosting.md](docs/hosting.md) to put it online for free, and
+[docs/security.md](docs/security.md) for security and hardening rules.
 
 ## Run it
 
@@ -110,6 +111,12 @@ Keys created in `/admin` → **API keys** work alongside `API_KEY` with no rate 
 | `THRESHOLD` | `0.5` | Score at which a message is flagged |
 | `PAGE_CHECKS_PER_MINUTE` | `60` | Global limit for the public check page, all visitors together |
 | `PAGE_CHECKS_PER_IP_PER_MINUTE` | `20` | Per-IP limit for the public check page |
+| `TRUST_PROXY_HOPS` | `1` | Number of trusted proxy hops for reading `X-Forwarded-For` (`0` when directly exposed) |
+| `ADMIN_MAX_FAILURES_PER_IP` | `5` | Wrong admin passwords allowed per IP before temporary lockout (`429`) |
+| `ADMIN_LOCKOUT_SECONDS` | `300` | Lockout duration (seconds) after too many wrong admin passwords |
+| `API_KEY_MAX_FAILURES_PER_IP` | `20` | Wrong API keys allowed per IP before temporary lockout (`429`) |
+| `API_KEY_LOCKOUT_SECONDS` | `300` | Lockout duration (seconds) after too many wrong API keys |
+| `ENABLE_DOCS` | `false` | Set to `true` to expose `/docs`, `/redoc`, and `/openapi.json` (off by default in production) |
 | `MODEL` | `unitary/multilingual-toxic-xlm-roberta` | A Hugging Face, ModelScope (`modelscope:owner/repo`), or Kaggle (`kaggle:owner/model/framework/variation`) model ID, local folder, or `.joblib` file |
 | `MODEL_HUB` | `huggingface` | Where `MODEL` is downloaded from: `huggingface`, `modelscope` (`pip install modelscope-hub`), or `kaggle` (`pip install kagglehub`) |
 | `MODEL_REVISION` | `main` (`master` on ModelScope, latest on Kaggle) | Branch, tag, commit, or Kaggle version number to load |

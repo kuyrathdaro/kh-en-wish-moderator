@@ -2,10 +2,11 @@
 
 import os
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 import joblib
 from fastapi import FastAPI, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 
 class BaselineModel:
@@ -40,11 +41,17 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Model service", lifespan=lifespan)
+app = FastAPI(
+    title="Model service",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 class PredictRequest(BaseModel):
-    text: str
+    text: Annotated[str, StringConstraints(max_length=2000)]
 
 
 class PredictResponse(BaseModel):

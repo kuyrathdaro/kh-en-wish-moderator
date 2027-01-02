@@ -19,7 +19,8 @@ const IS_MAC =
 
 function csvCell(value) {
   const s = String(value ?? "");
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const safe = /^[=+\-@\t\r]/.test(s) || /^[=+\-@]/.test(s.trimStart()) ? `'${s}` : s;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 const SAMPLE_CSV = [

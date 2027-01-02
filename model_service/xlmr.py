@@ -43,6 +43,7 @@ BASE_MODEL = "unitary/multilingual-toxic-xlm-roberta"
 DEFAULT_MODELSCOPE_ENDPOINT = "https://www.modelscope.ai"
 MAX_TOKENS = 256
 OVERLAP = 32
+MAX_CHUNKS = 16
 
 
 def parse_model_source(
@@ -227,9 +228,9 @@ class XlmrModel:
             return_overflowing_tokens=True,
             padding=True,
             return_tensors="pt",
-        ).to(self.model.device)
+        )
+        input_ids = parts["input_ids"][:MAX_CHUNKS].to(self.model.device)
+        attention_mask = parts["attention_mask"][:MAX_CHUNKS].to(self.model.device)
         with torch.inference_mode():
-            logits = self.model(
-                input_ids=parts["input_ids"], attention_mask=parts["attention_mask"]
-            ).logits
+            logits = self.model(input_ids=input_ids, attention_mask=attention_mask).logits
         return torch.sigmoid(toxic_logit(logits, self.model.config)).max().item()

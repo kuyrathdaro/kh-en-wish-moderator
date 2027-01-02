@@ -9,13 +9,13 @@ def post(client, path, **body):
     return client.post(f"/admin/api/{path}", json=body, headers=auth())
 
 
-def test_pasted_words_flag_at_once_and_report_counts(client):
-    lines = "ល្ងង់\n\n  Chkuot \nCHKUOT\n\u200b\n" + "x" * 101
-    data = post(client, "words/import", lines=lines).json()
-    assert data["words"] == ["ល្ងង់", "chkuot"]
+def test_pasted_examples_dedupe_report_counts_and_use_model(client):
+    lines = "ល្ងង់\n\n  Chkuot \nCHKUOT\n\u200b\n" + "x" * 2001
+    data = post(client, "examples/import", lines=lines, lang="km-latn", label=1).json()
+    assert [e["text"] for e in data["examples"]] == ["ល្ងង់", "Chkuot"]
     assert data["result"] == {"added": 2, "duplicates": 1, "blank": 2, "invalid": [6]}
     assert check(client, "ah CHKUOT ey")["reason"] == "model"
-    again = post(client, "words/import", lines=lines).json()["result"]
+    again = post(client, "examples/import", lines=lines, lang="km-latn", label=1).json()["result"]
     assert (again["added"], again["duplicates"]) == (0, 3)
 
 
@@ -72,7 +72,7 @@ def test_rows_over_the_limit_are_reported(monkeypatch):
     assert bulk.parse_words("a\nb\nc\nd").invalid == [3, 4]
 
 
-@pytest.mark.parametrize("path", ["words/import", "examples/import", "examples/import-csv"])
+@pytest.mark.parametrize("path", ["examples/import", "examples/import-csv"])
 def test_import_needs_the_password(client, path):
     assert client.post(f"/admin/api/{path}", json={}).status_code == 401
 
@@ -80,5 +80,5 @@ def test_import_needs_the_password(client, path):
 def test_import_is_saved_in_one_write(client, monkeypatch):
     writes = []
     monkeypatch.setattr(main.app.state.store.files, "write", lambda *args: writes.append(args))
-    post(client, "words/import", lines="a1\nb1\nc1")
+    post(client, "examples/import", lines="a1\nb1\nc1", lang="en", label=0)
     assert len(writes) == 1
