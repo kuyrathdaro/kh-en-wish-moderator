@@ -24,8 +24,9 @@ wedding site's server ──────────> └───────�
   that should not need retraining.
 - **XLM-R starts from `unitary/multilingual-toxic-xlm-roberta`**, which already knows
   rude English. Fine-tuning keeps its output layer, so Khmer is added on top.
-- **Long messages are scored in overlapping parts** and the rudest part counts, so an
-  insult at the end is not cut off.
+- **Long and multi-sentence messages are scored in parts** (overlapping chunks plus
+  individual sentences when multiple sentences are present) and the rudest part counts, so an
+  insult hidden after polite text is not diluted or cut off.
 - **The baseline stays** as a small fallback and as the score XLM-R has to beat. It uses
   character pieces, not words, because Khmer has no spaces between words.
 - **The same clean-up runs in training and serving.** Khmer text may contain

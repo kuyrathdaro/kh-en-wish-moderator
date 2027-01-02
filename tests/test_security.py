@@ -239,3 +239,39 @@ def test_xlmr_score_caps_chunks_at_max_chunks():
     score = wrapper.score("very long text")
     assert score == pytest.approx(0.5)
     assert seen_shapes == [((xlmr.MAX_CHUNKS, 8), (xlmr.MAX_CHUNKS, 8))]
+
+
+def test_xlmr_score_bounds_many_sentences_to_max_chunks():
+    seen_texts = []
+    seen_shapes = []
+
+    class FakeTokenizer:
+        def __call__(self, texts, *args, **kwargs):
+            seen_texts.append(list(texts))
+            n = len(texts)
+            return {
+                "input_ids": torch.ones((n, 8), dtype=torch.long),
+                "attention_mask": torch.ones((n, 8), dtype=torch.long),
+            }
+
+    class FakeModel:
+        device = torch.device("cpu")
+        config = type("Cfg", (), {"num_labels": 1})()
+
+        def __call__(self, input_ids, attention_mask):
+            seen_shapes.append((tuple(input_ids.shape), tuple(attention_mask.shape)))
+            return type("Out", (), {"logits": torch.zeros((input_ids.shape[0], 1))})()
+
+    wrapper = object.__new__(xlmr.XlmrModel)
+    wrapper.tokenizer = FakeTokenizer()
+    wrapper.model = FakeModel()
+
+    many = "\n".join(f"Sentence number {i}" for i in range(100))
+    variants = xlmr._score_variants(many)
+    assert "Sentence number 0" in variants
+    assert "Sentence number 99" in variants
+    assert len(variants) <= 2 + 2 * xlmr.MAX_SENTENCES
+
+    wrapper.score(many)
+    assert seen_shapes == [((xlmr.MAX_CHUNKS, 8), (xlmr.MAX_CHUNKS, 8))]
+

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 import torch
@@ -44,6 +45,52 @@ DEFAULT_MODELSCOPE_ENDPOINT = "https://www.modelscope.ai"
 MAX_TOKENS = 256
 OVERLAP = 32
 MAX_CHUNKS = 16
+MAX_SENTENCES = 12
+MIN_SENTENCE_CHARS = 3
+_SENTENCE_SPLIT = re.compile(r"(?:\r?\n|[!?។៕;]+|(?<!\d)\.(?=\s|$))+")
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split a message on newlines and sentence punctuation without breaking decimals."""
+    seen: set[str] = set()
+    sentences: list[str] = []
+    for part in _SENTENCE_SPLIT.split(text):
+        cleaned = clean(part)
+        if len(cleaned) >= MIN_SENTENCE_CHARS and cleaned not in seen:
+            seen.add(cleaned)
+            sentences.append(cleaned)
+    return sentences
+
+
+def _score_variants(text: str) -> list[str]:
+    """Build full text, lowercase fallback, and per-sentence variants (when multi-sentence)."""
+    cleaned = clean(text)
+    variants: list[str] = []
+    seen: set[str] = set()
+
+    def add(item: str) -> None:
+        if item and item not in seen:
+            seen.add(item)
+            variants.append(item)
+
+    add(cleaned)
+    lowered = cleaned.lower()
+    if lowered != cleaned:
+        add(lowered)
+
+    sentences = split_sentences(text)
+    if len(sentences) >= 2:
+        if len(sentences) > MAX_SENTENCES:
+            head = MAX_SENTENCES // 2
+            tail = MAX_SENTENCES - head
+            sentences = sentences[:head] + sentences[-tail:]
+        for sentence in sentences:
+            add(sentence)
+        for sentence in sentences:
+            s_low = sentence.lower()
+            if s_low != sentence:
+                add(s_low)
+    return variants
 
 
 def parse_model_source(
@@ -214,12 +261,11 @@ class XlmrModel:
         self.metrics = load_model_metrics(repo_id, resolved_rev)
 
     def score(self, text: str) -> float:
-        # Long messages are read in overlapping parts and the rudest part counts,
-        # so an insult at the end is not cut off. Capitalized Latin inputs are
-        # scored alongside their lowercase form so phone auto-caps cannot bypass it.
-        cleaned = clean(text)
-        lowered = cleaned.lower()
-        variants = [cleaned, lowered] if lowered != cleaned else [cleaned]
+        # Long and multi-sentence messages are scored in parts (overlapping chunks
+        # plus individual sentences when multiple are present) and the rudest part
+        # counts, so an insult after polite text is not diluted or cut off.
+        # Capitalized Latin inputs are also checked in lowercase.
+        variants = _score_variants(text)
         parts = self.tokenizer(
             variants,
             truncation=True,
