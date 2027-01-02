@@ -214,9 +214,13 @@ class XlmrModel:
 
     def score(self, text: str) -> float:
         # Long messages are read in overlapping parts and the rudest part counts,
-        # so an insult at the end is not cut off.
+        # so an insult at the end is not cut off. Capitalized Latin inputs are
+        # scored alongside their lowercase form so phone auto-caps cannot bypass it.
+        cleaned = clean(text)
+        lowered = cleaned.lower()
+        variants = [cleaned, lowered] if lowered != cleaned else [cleaned]
         parts = self.tokenizer(
-            clean(text),
+            variants,
             truncation=True,
             max_length=MAX_TOKENS,
             stride=OVERLAP,
