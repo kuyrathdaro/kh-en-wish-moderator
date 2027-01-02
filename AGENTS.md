@@ -9,7 +9,7 @@ A Khmer/English wish moderator: other apps send a message over HTTP and get a sc
 
 | Path | What it is |
 |---|---|
-| `api/` | FastAPI back end: public API, admin routes, word list, storage |
+| `api/` | FastAPI back end: public API, admin routes, API keys, storage |
 | `model_service/` | Text clean-up, training, and the internal scoring service (XLM-R, or a small baseline) |
 | `web/` | React + Vite front end |
 | `notebooks/finetune_xlmr.ipynb` | Fine-tunes XLM-R on a Colab or Kaggle GPU |
@@ -17,8 +17,10 @@ A Khmer/English wish moderator: other apps send a message over HTTP and get a sc
 | `tests/` | Python tests |
 | `app.py` | The same API as a Hugging Face Space |
 
-`README.md` lists every setting, `docs/architecture.md` explains the design and
-`docs/hosting.md` covers hosting. Read the matching one before changing that area.
+`README.md` lists every setting, `docs/architecture.md` explains the design,
+`docs/hosting.md` covers hosting, and `docs/security.md` covers security and hardening.
+Read the matching one before changing that area (always read `docs/security.md` before
+adding or changing endpoints, auth, inputs, exports, headers, or dependencies).
 
 ## Set up
 
@@ -40,9 +42,9 @@ uvicorn model_service.app:app --port 8001 &
 ADMIN_PASSWORD=at-least-12-characters API_KEY=pick-a-key uvicorn api.main:app --port 8000
 ```
 
-Open <http://localhost:8000>, or <http://localhost:8000/#admin> for the admin page. The
-first start downloads XLM-R (about 1 GB). To avoid that, train the small baseline and start
-the model service with it instead:
+Open <http://localhost:8000>, or <http://localhost:8000/admin> (`#admin` also works) for the
+admin page. The first start downloads XLM-R (about 1 GB). To avoid that, train the small
+baseline and start the model service with it instead:
 
 ```sh
 python -m model_service.train
@@ -73,3 +75,21 @@ Pull requests also run the real model, the Docker container and the Space in CI
 - **Train XLM-R on Kaggle or Colab**, with the notebook, not on Rathdaro's PC (GTX 1050).
 - **This repo is public.** Keep real messages in `data/private/`, which git ignores, or in
   the private dataset, never in a commit. Do not log messages.
+
+## Security and hardening rules
+
+- Read [`docs/security.md`](docs/security.md) before adding or changing routes, auth, inputs,
+  exports, headers, model loading, or dependencies.
+- Protect every new route with `admin.router` (`require_admin`), `require_key`, or rate
+  limiting plus `WEB_ORIGINS`; never bypass `_client_ip()` (`TRUST_PROXY_HOPS`) or per-IP
+  auth lockout helpers.
+- Bound every input: request body size, Pydantic string `max_length`, batch/line counts,
+  token chunks (`MAX_CHUNKS`), and in-memory IP maps (`_prune_ip_map`).
+- Preserve strict frontend CSP (`script-src 'self'`, no inline `<script>`, no
+  `dangerouslySetInnerHTML`), validate dynamic external URLs against traversal/injection, and
+  neutralize CSV formula prefixes on spreadsheet exports.
+- Keep `/docs` and `/openapi.json` disabled by default (`ENABLE_DOCS=false`), keep
+  `Cache-Control: no-store` on sensitive responses, and never add `X-Frame-Options: DENY` on
+  FastAPI `/` (breaks Hugging Face Space framing).
+- Pin exact versions for new Python/CI dependencies, never enable `trust_remote_code=True`,
+  and add regression tests in `tests/test_security.py` for new security-relevant behavior.

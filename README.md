@@ -38,14 +38,15 @@ model_service/   AI: text clean-up, training, and the internal scoring service
 notebooks/       fine-tune XLM-R on a free Colab or Kaggle GPU
 data/seed.csv    example sentences: text, lang (en, km, km-latn), label (1 = rude)
 tests/           tests for the API, the admin routes and the model
-docs/            architecture, hosting guide, and demo GIF
+docs/            architecture, hosting, security guide, and demo GIF
 app.py           the API as a free Hugging Face Space
 netlify.toml     the pages as a free Netlify site
 Dockerfile       everything in one container, for local use or another host
 ```
 
-See [docs/architecture.md](docs/architecture.md) for how they fit together and
-[docs/hosting.md](docs/hosting.md) to put it online for free.
+See [docs/architecture.md](docs/architecture.md) for how they fit together,
+[docs/hosting.md](docs/hosting.md) to put it online for free, and
+[docs/security.md](docs/security.md) for security and hardening rules.
 
 ## Run it
 
