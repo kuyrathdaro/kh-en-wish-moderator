@@ -4,24 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Khmer/English Wish Moderator</title>
-  <meta name="description" content="Moderate wishes in Khmer, English, and Romanized Khmer for rude or offensive content using AI and custom word lists.">
+  <meta name="description" content="Moderate wishes in Khmer, English, and Romanized Khmer for rude or offensive content using a fine-tuned AI model.">
   <meta name="theme-color" content="#146c56">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Khmer:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script>
-    try {
-      var savedTheme = localStorage.getItem("wm-theme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        document.documentElement.dataset.theme = savedTheme;
-      }
-      var savedLang = localStorage.getItem("wm-lang");
-      if (savedLang === "en" || savedLang === "km") {
-        document.documentElement.lang = savedLang;
-      }
-    } catch (_) {}
-  </script>
+  <script src="/init.js"></script>
 </head>
 <body>
   <div id="root"></div>

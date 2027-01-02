@@ -604,17 +604,24 @@ export function parseModelLink(version) {
     const cleaned = raw.replace(/^kaggle:/i, "").split("@")[0].trim().replace(/^\/+|\/+$/g, "");
     const parts = cleaned.split("/").filter(Boolean);
     if (parts.length < 2) return { url: null, repo: raw, hub: null };
-    const path = parts.length >= 4 ? parts.slice(0, 4).join("/") : parts.slice(0, 2).join("/");
+    const selected = parts.length >= 4 ? parts.slice(0, 4) : parts.slice(0, 2);
+    if (!selected.every((part) => /^[A-Za-z0-9_.-]+$/.test(part) && part !== "." && part !== "..")) {
+      return { url: null, repo: raw, hub: null };
+    }
     return {
-      url: `https://www.kaggle.com/models/${path}`,
-      repo: `${parts[0]}/${parts[1]}`,
+      url: `https://www.kaggle.com/models/${selected.join("/")}`,
+      repo: `${selected[0]}/${selected[1]}`,
       hub: "kaggle",
     };
   }
   const isModelScope = /^(modelscope|ms):/i.test(raw);
   const cleaned = raw.replace(/^(modelscope|ms|huggingface|hf):/i, "");
   const repo = cleaned.split("@")[0].trim();
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+  const repoParts = repo.split("/");
+  if (
+    repoParts.length !== 2 ||
+    !repoParts.every((part) => /^[A-Za-z0-9_.-]+$/.test(part) && part !== "." && part !== "..")
+  ) {
     return { url: null, repo: raw, hub: null };
   }
   return isModelScope

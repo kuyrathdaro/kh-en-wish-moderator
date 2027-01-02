@@ -1,5 +1,6 @@
 """Public API: checks the key and input, asks the model service, applies the threshold."""
 
+import json
 import logging
 import math
 import os
@@ -26,6 +27,15 @@ API_KEY = os.getenv("API_KEY", "")
 THRESHOLD = float(os.getenv("THRESHOLD", "0.5"))
 PAGE_CHECKS_PER_MINUTE = int(os.getenv("PAGE_CHECKS_PER_MINUTE", "60"))
 PAGE_CHECKS_PER_IP_PER_MINUTE = int(os.getenv("PAGE_CHECKS_PER_IP_PER_MINUTE", "20"))
+TRUST_PROXY_HOPS = int(os.getenv("TRUST_PROXY_HOPS", "1"))
+ADMIN_MAX_FAILURES_PER_IP = int(os.getenv("ADMIN_MAX_FAILURES_PER_IP", "5"))
+ADMIN_LOCKOUT_SECONDS = int(os.getenv("ADMIN_LOCKOUT_SECONDS", "300"))
+API_KEY_MAX_FAILURES_PER_IP = int(os.getenv("API_KEY_MAX_FAILURES_PER_IP", "20"))
+API_KEY_LOCKOUT_SECONDS = int(os.getenv("API_KEY_LOCKOUT_SECONDS", "300"))
+ENABLE_DOCS = os.getenv("ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
+MAX_TRACKED_IPS = 2000
+MAX_BODY_BYTES = 512 * 1024
+MAX_IMPORT_BODY_BYTES = 6 * 1024 * 1024
 # Where the pages are hosted, if not here: "https://my-site.netlify.app", comma-separated.
 WEB_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("WEB_ORIGINS", "").split(",") if o.strip()]
 WEB_DIR = Path(__file__).parent.parent / "web" / "dist"
@@ -56,6 +66,8 @@ async def lifespan(app: FastAPI):
         log.warning("API_KEY is not set: /v1/check is off, only the web page works")
     app.state.page_checks = deque()
     app.state.page_checks_by_ip = {}
+    app.state.admin_auth_failures = {}
+    app.state.api_auth_failures = {}
     async with httpx.AsyncClient(
         base_url=MODEL_URL, timeout=10, transport=model_transport
     ) as client:
@@ -63,7 +75,105 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="Khmer/English Wish Moderator", lifespan=lifespan)
+def _security_headers(path: str) -> list[tuple[bytes, bytes]]:
+    headers = [
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"no-referrer"),
+        (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+    ]
+    if path.startswith(("/admin/api", "/v1/", "/web/check")) or path in ("/admin", "/admin/"):
+        headers.append((b"cache-control", b"no-store"))
+    return headers
+
+
+class SecurityAndSizeMiddleware:
+    """Adds baseline security headers and caps incoming request body sizes."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def _send_413(self, send, path: str) -> None:
+        body = json.dumps({"detail": "Request body too large"}).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode("ascii")),
+            *_security_headers(path),
+        ]
+        await send({"type": "http.response.start", "status": 413, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        method = scope.get("method", "").upper()
+        limit = MAX_IMPORT_BODY_BYTES if path.startswith("/admin/api/examples/import") else MAX_BODY_BYTES
+        sec_headers = _security_headers(path)
+
+        if method in ("POST", "PUT", "PATCH"):
+            for name, value in scope.get("headers", []):
+                if name.lower() == b"content-length":
+                    try:
+                        if int(value) > limit:
+                            await self._send_413(send, path)
+                            return
+                    except ValueError:
+                        pass
+
+            chunks: list[dict] = []
+            received = 0
+            while True:
+                message = await receive()
+                if message["type"] != "http.request":
+                    chunks.append(message)
+                    break
+                received += len(message.get("body", b""))
+                if received > limit:
+                    await self._send_413(send, path)
+                    return
+                chunks.append(message)
+                if not message.get("more_body", False):
+                    break
+
+            pending = deque(chunks)
+
+            async def replay_receive():
+                if pending:
+                    return pending.popleft()
+                return await receive()
+
+            app_receive = replay_receive
+        else:
+            app_receive = receive
+
+        no_store = any(k == b"cache-control" for k, _ in sec_headers)
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                existing = list(message.get("headers", []))
+                if no_store:
+                    existing = [(k, v) for k, v in existing if k.lower() != b"cache-control"]
+                present = {k.lower() for k, _ in existing}
+                for key, val in sec_headers:
+                    if key not in present:
+                        existing.append((key, val))
+                message = {**message, "headers": existing}
+            await send(message)
+
+        await self.app(scope, app_receive, send_with_headers)
+
+
+app = FastAPI(
+    title="Khmer/English Wish Moderator",
+    lifespan=lifespan,
+    docs_url="/docs" if ENABLE_DOCS else None,
+    redoc_url="/redoc" if ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_DOCS else None,
+)
+# Inner first, CORSMiddleware outermost so CORS headers apply even on 413/preflight responses.
+app.add_middleware(SecurityAndSizeMiddleware)
 # Only the pages' own address may call this from a browser. Servers are not affected.
 app.add_middleware(
     CORSMiddleware,
@@ -80,12 +190,68 @@ def _origin_of(url: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        first = forwarded.split(",", 1)[0].strip()
-        if first:
-            return first
+    if TRUST_PROXY_HOPS > 0:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-TRUST_PROXY_HOPS] if len(parts) >= TRUST_PROXY_HOPS else parts[0]
     return request.client.host if request.client else "unknown"
+
+
+def _prune_ip_map(mapping: dict[str, deque], now: float, window: int, current_ip: str) -> None:
+    if len(mapping) < MAX_TRACKED_IPS:
+        return
+    stale = [k for k, q in mapping.items() if k != current_ip and (not q or now - q[-1] > window)]
+    for k in stale:
+        del mapping[k]
+    if len(mapping) >= MAX_TRACKED_IPS and current_ip not in mapping:
+        oldest = sorted(
+            ((q[-1] if q else 0.0, k) for k, q in mapping.items() if k != current_ip)
+        )
+        for _, k in oldest[: len(mapping) - MAX_TRACKED_IPS + 1]:
+            del mapping[k]
+
+
+def _get_failure_map(app_state, attr: str) -> dict[str, deque]:
+    mapping = getattr(app_state, attr, None)
+    if mapping is None:
+        mapping = {}
+        setattr(app_state, attr, mapping)
+    return mapping
+
+
+def check_auth_lockout(
+    failures_map: dict[str, deque], ip: str, max_failures: int, window: int
+) -> None:
+    now = time.monotonic()
+    recent = failures_map.get(ip)
+    if not recent:
+        return
+    while recent and now - recent[0] > window:
+        recent.popleft()
+    if not recent:
+        failures_map.pop(ip, None)
+        return
+    if len(recent) >= max_failures:
+        retry_after = max(1, math.ceil(window - (now - recent[0])))
+        raise HTTPException(
+            429,
+            f"Too many failed attempts, try again in {retry_after} seconds",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def record_auth_failure(failures_map: dict[str, deque], ip: str, window: int) -> None:
+    now = time.monotonic()
+    _prune_ip_map(failures_map, now, window, ip)
+    recent = failures_map.setdefault(ip, deque())
+    while recent and now - recent[0] > window:
+        recent.popleft()
+    recent.append(now)
+
+
+def clear_auth_failures(failures_map: dict[str, deque], ip: str) -> None:
+    failures_map.pop(ip, None)
 
 
 def require_key(request: Request, x_api_key: Annotated[str, Header()] = "") -> None:
@@ -94,9 +260,14 @@ def require_key(request: Request, x_api_key: Annotated[str, Header()] = "") -> N
     has_stored_keys = store.has_api_keys()
     if not has_env_key and not has_stored_keys:
         raise HTTPException(503, "API_KEY is not set on the server")
+    failures = _get_failure_map(request.app.state, "api_auth_failures")
+    ip = _client_ip(request)
+    check_auth_lockout(failures, ip, API_KEY_MAX_FAILURES_PER_IP, API_KEY_LOCKOUT_SECONDS)
     env_ok = has_env_key and secrets.compare_digest(x_api_key.encode(), API_KEY.encode())
     if not env_ok and not store.verify_api_key(x_api_key):
+        record_auth_failure(failures, ip, API_KEY_LOCKOUT_SECONDS)
         raise HTTPException(401, "Missing or wrong X-API-Key")
+    clear_auth_failures(failures, ip)
 
 
 def limit_page(request: Request, response: Response) -> None:
@@ -117,14 +288,10 @@ def limit_page(request: Request, response: Response) -> None:
 
     by_ip: dict[str, deque] = request.app.state.page_checks_by_ip
     ip = _client_ip(request)
+    _prune_ip_map(by_ip, now, 60, ip)
     ip_recent = by_ip.setdefault(ip, deque())
     while ip_recent and now - ip_recent[0] > 60:
         ip_recent.popleft()
-
-    if len(by_ip) > 500:
-        stale = [k for k, q in by_ip.items() if k != ip and (not q or now - q[-1] > 60)]
-        for k in stale:
-            del by_ip[k]
 
     if len(ip_recent) >= PAGE_CHECKS_PER_IP_PER_MINUTE:
         retry_after = max(1, math.ceil(60 - (now - ip_recent[0])))

@@ -31,7 +31,7 @@ def score_all(lines: list[str]) -> list[float]:
 
 
 def check_lines(text: str) -> list[list]:
-    lines = [line.strip()[:2000] for line in text.splitlines() if line.strip()][:200]
+    lines = [line.strip()[:2000] for line in text.splitlines() if line.strip()][:50]
     if not lines:
         return []
     rows = []
@@ -42,12 +42,13 @@ def check_lines(text: str) -> list[list]:
 
 page = gr.Interface(
     check_lines,
-    gr.Textbox(label="Sentences, one per line (up to 200)", lines=6),
+    gr.Textbox(label="Sentences, one per line (up to 50)", lines=6),
     gr.Dataframe(headers=["Sentence", "Result", "Score"], label="Results"),
     title="Khmer/English Wish Moderator",
     description="Checks Khmer, Romanized Khmer, and English wishes (one per line) using the fine-tuned AI model.",
     flagging_mode="never",
     api_name=False,
+    concurrency_limit=1,
 )
 # History off: sentences people check are not kept.
 # SSR off: Hugging Face sets GRADIO_SSR_MODE=True, which makes mount_gradio_app start

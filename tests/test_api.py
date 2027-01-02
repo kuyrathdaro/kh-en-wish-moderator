@@ -91,7 +91,7 @@ client = TestClient(app)
 def allowed(origin):
     ask = {"Origin": origin, "Access-Control-Request-Method": "POST",
            "Access-Control-Request-Headers": "content-type,x-admin-password"}
-    return client.options("/admin/api/words", headers=ask).headers.get("access-control-allow-origin")
+    return client.options("/admin/api/examples", headers=ask).headers.get("access-control-allow-origin")
 assert allowed("https://me.netlify.app") == "https://me.netlify.app"
 assert allowed("https://evil.example") is None
 """

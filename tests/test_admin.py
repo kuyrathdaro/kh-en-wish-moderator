@@ -65,10 +65,9 @@ def test_admin_needs_the_password(client, path):
 
 
 def test_changes_need_the_password(client):
-    assert client.post("/admin/api/words", json={"word": "x"}).status_code == 401
-    assert client.post("/admin/api/words/remove", json={"value": "x"}).status_code == 401
     example = {"text": "x", "lang": "en", "label": 1}
     assert client.post("/admin/api/examples", json=example).status_code == 401
+    assert client.post("/admin/api/examples/remove", json={"value": "x"}).status_code == 401
 
 
 @pytest.mark.parametrize("password", ["", "short"])
@@ -78,23 +77,27 @@ def test_admin_is_off_without_a_strong_password(client, monkeypatch, password):
 
 
 def test_check_always_uses_model_even_when_words_exist(client):
-    reply = client.post("/admin/api/words", json={"word": " ល្ងង់ "}, headers=auth())
-    assert reply.json()["words"] == ["ល្ងង់"]
+    main.app.state.store.add("words", {"word": "ល្ងង់"})
     assert check(client, "អាល្ងង់") == {
         "score": 0.1,
         "flagged": False,
         "reason": "model",
         "model_version": "test",
     }
-    again = client.post("/admin/api/words", json={"word": "ល្ងង់"}, headers=auth())
+    body = {"text": " ល្ងង់ ", "lang": "km", "label": 1}
+    reply = client.post("/admin/api/examples", json=body, headers=auth())
+    assert reply.json()["examples"] == [{"text": "ល្ងង់", "lang": "km", "label": 1}]
+    assert "words" not in reply.json()
+    again = client.post("/admin/api/examples", json=body, headers=auth())
     assert again.status_code == 409
-    client.post("/admin/api/words/remove", json={"value": "ល្ងង់"}, headers=auth())
-    assert client.get("/admin/api/data", headers=auth()).json()["words"] == []
+    client.post("/admin/api/examples/remove", json={"value": "ល្ងង់"}, headers=auth())
+    assert client.get("/admin/api/data", headers=auth()).json()["examples"] == []
 
 
-def test_invisible_only_word_is_refused(client):
-    # It would become an empty pattern, which flags every message.
-    reply = client.post("/admin/api/words", json={"word": "\u200b"}, headers=auth())
+def test_invisible_only_example_is_refused(client):
+    reply = client.post(
+        "/admin/api/examples", json={"text": "\u200b", "lang": "km", "label": 1}, headers=auth()
+    )
     assert reply.status_code == 422
 
 
@@ -163,9 +166,13 @@ def test_failed_save_is_reported_and_changes_nothing(client, monkeypatch, tmp_pa
     hub.install(monkeypatch)
     main.app.state.store = store.Store(store.HubFiles("me/data", "token"))
     hub.down = True
-    reply = client.post("/admin/api/words", json={"word": "ល្ងង់"}, headers=auth())
+    reply = client.post(
+        "/admin/api/examples",
+        json={"text": "ល្ងង់", "lang": "km", "label": 1},
+        headers=auth(),
+    )
     assert reply.status_code == 502
-    assert client.get("/admin/api/data", headers=auth()).json()["words"] == []
+    assert client.get("/admin/api/data", headers=auth()).json()["examples"] == []
 
 
 def test_model_metrics_requires_admin_and_returns_metrics(client):
